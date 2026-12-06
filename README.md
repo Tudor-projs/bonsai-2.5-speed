@@ -16,22 +16,23 @@ Fast local inference for **PrismML's Ternary Bonsai 2.5 27B** on a single **AMD 
 | `sandbox/` | Rootless Podman sandbox that runs model-written code: no network, read-only inputs, CPU / memory / time limits. |
 | `results/` | The measured benchmark tables. |
 
-## Speed (RX 9070, Windows, ROCm 7.2, measured 2026-11-28)
+## Speed (RX 9070, Windows, ROCm 7.2)
 
-Writing speed in a conversation at different context lengths (helper on, greedy):
+**Engine + harness - what you get.** The harness keeps Bonsai's working context short however long you work, so the speed does not fall over a long session. Measured over the whole 1M-token project below (223 actions, 18 minutes):
 
-| Context | 0 | 7k | 16k | 60k |
-|---|---|---|---|---|
-| **this engine** | ~170 tok/s | 132 tok/s | 127 tok/s | ~91 tok/s |
-| stock llama.cpp, Vulkan | 52.6 | 50.9 | 48.4 | 39.3 |
+| Working context | 0-8k | 8-12k | 12-16k | 16-20k | 20-24k | 24-34k | Whole project |
+|---|---|---|---|---|---|---|---|
+| Writing speed | 203 tok/s | 182 tok/s | 177 tok/s | 212 tok/s | 169 tok/s | 210 tok/s | **205 tok/s** |
 
-Four-prompt benchmark: 184.5 tok/s. Prompt reading: ~850-950 tok/s.
+The context averaged 16k and never passed 34k, although ~1M tokens of material arrived over the project.
 
-**Why the harness matters:** the table shows the problem - the more text the model holds, the slower it writes (~170 tok/s near empty, ~91 at 60k, ~17 tok/s at 90-110k on the 128k setting). On the 1M-token project below, pasting everything into one chat held ~88k tokens on average and wrote at **17 tok/s** (100 min). The cache-friendly harness kept the working context around **16k** however much material arrived, and wrote at **~205 tok/s** (18 min) with the same hidden-check score.
+**Engine alone vs stock llama.cpp** (same card, short context): ~170-185 tok/s vs 52.6 tok/s (llama.cpp with Vulkan). Prompt reading: ~850-950 tok/s.
+
+Speed depends on what is being written, because the helper guesses predictable text better: in our tests plain prose ran at ~157 tok/s and code at up to ~430 tok/s.
 
 **Exactness:** the 8-bit-activation and attention-tile switches (`DAILY4B_Q8ACT`, `DAILY4B_FA_GQA4`, `DAILY4B_FA_GQA8`) are *not* bit-exact: perplexity +0.04-0.08% (within noise), same top token ~99.4% (llama.cpp's own large-batch kernels differ from single-token ones by about the same). Remove those three switches from the launcher for output identical to the exact path (about 9% slower).
 
-**Keep the context short.** At 128k tokens the 16 GB card needs an 8-bit KV cache next to the helper, and speed falls a lot (prompt reading ~300-380 tok/s, writing ~15-17 tok/s at 90-110k). The harness below keeps the context around 15-20k on purpose.
+**Don't run one endless chat.** Pasting everything into one growing conversation fills the 128k window; on the same project that wrote at 17 tok/s and took 100 minutes. Use the harness: it rebuilds a short prompt and keeps the server's prompt cache.
 
 ## Models (not in this repo)
 
