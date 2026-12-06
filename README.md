@@ -36,7 +36,7 @@ Four-prompt benchmark: 184.5 tok/s. Prompt reading: ~850-950 tok/s.
 | File | Size | Where |
 |---|---|---|
 | `Ternary-Bonsai-2.5-27B-Q2_0.gguf` | 7.15 GB | PrismML: https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-gguf (their license applies) |
-| `Bonsai25-DFlash2-b16-r16-Q4_K_M.gguf` (helper) | 1.06 GB | Our trained helper: *Hugging Face link coming* |
+| `Bonsai25-DFlash2-b16-r16-Q4_K_M.gguf` (helper) | 1.06 GB | *Hugging Face link coming.* Our refit of [z-lab/Qwen3.8-27B-DFlash2](https://huggingface.co/z-lab/Qwen3.8-27B-DFlash2) (via [naklitechie/Qwen3.8-27B-DFlash2-ternary-bonsai2](https://huggingface.co/naklitechie/Qwen3.8-27B-DFlash2-ternary-bonsai2), both Apache 2.0): retrained on ~4,000 of Bonsai 2.5's own answers, then again for 16-token blocks. That took the four-prompt benchmark from 144.9 to 168.8 tok/s together with engine fixes (+6.3% from the first refit alone). |
 
 Put both in a `models/` folder next to `launch/`, or set `BONSAI_MODELS` to their folder.
 
@@ -48,7 +48,9 @@ Needs Visual Studio 2022 (C++), CMake + Ninja, and the AMD HIP SDK (ROCm 7.2 for
 engine\build_windows.cmd
 ```
 
-The binaries land in `engine\bin`. (`build_windows.cmd nv` builds an NVIDIA CUDA variant, untested here for Bonsai.)
+The binaries land in `engine\bin`.
+
+**Don't want to compile?** Download the ready-built engine from [Releases](https://github.com/Tudor-projs/bonsai-2.5-speed/releases) (`bonsai-2.5-speed-engine-win-rocm7.2-gfx1201.zip`) and unzip its `bin` folder into `engine\bin`. You still need the AMD HIP SDK (ROCm 7.2) installed. (`build_windows.cmd nv` builds an NVIDIA CUDA variant, untested here for Bonsai.)
 
 ## Run
 
