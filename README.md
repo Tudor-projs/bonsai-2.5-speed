@@ -27,6 +27,8 @@ Writing speed in a conversation at different context lengths (helper on, greedy)
 
 Four-prompt benchmark: 184.5 tok/s. Prompt reading: ~850-950 tok/s.
 
+**Why the harness matters:** the table shows the problem - the more text the model holds, the slower it writes (~170 tok/s near empty, ~91 at 60k, ~17 tok/s at 90-110k on the 128k setting). On the 1M-token project below, pasting everything into one chat held ~88k tokens on average and wrote at **17 tok/s** (100 min). The cache-friendly harness kept the working context around **16k** however much material arrived, and wrote at **~205 tok/s** (18 min) with the same hidden-check score.
+
 **Exactness:** the 8-bit-activation and attention-tile switches (`DAILY4B_Q8ACT`, `DAILY4B_FA_GQA4`, `DAILY4B_FA_GQA8`) are *not* bit-exact: perplexity +0.04-0.08% (within noise), same top token ~99.4% (llama.cpp's own large-batch kernels differ from single-token ones by about the same). Remove those three switches from the launcher for output identical to the exact path (about 9% slower).
 
 **Keep the context short.** At 128k tokens the 16 GB card needs an 8-bit KV cache next to the helper, and speed falls a lot (prompt reading ~300-380 tok/s, writing ~15-17 tok/s at 90-110k). The harness below keeps the context around 15-20k on purpose.
@@ -101,3 +103,7 @@ python harness/summary.py mine
 - `engine/`: llama.cpp (MIT, see `engine/LICENSE`) with our changes under the same license.
 - Everything else in this repo: MIT, see `LICENSE`.
 - The models keep their own licenses.
+
+## AI Disclosure
+
+This project was developed using a frontier AI coding agent.
