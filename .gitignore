@@ -9,5 +9,5 @@ harness/*.out
 engine/build*/
 engine/bin/
 engine/bin_nv/
-models/
+/models/
 sandbox/ws/

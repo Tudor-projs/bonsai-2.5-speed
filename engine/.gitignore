@@ -44,6 +44,8 @@
 /tags
 /.build/
 /build*
+!/build_windows.cmd
+!/build-xcframework.sh
 /release
 /debug
 /libllama.so
