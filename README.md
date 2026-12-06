@@ -1,0 +1,101 @@
+# bonsai-2.5-speed
+
+Fast local inference for **PrismML's Ternary Bonsai 2.5 27B** on a single **AMD Radeon RX 9070 (16 GB)** under Windows, plus an **agent harness** tested on a 1-million-token project benchmark.
+
+- **~170-185 tok/s** at short context on one RX 9070 (stock llama.cpp with Vulkan on the same card: ~52 tok/s).
+- A llama.cpp fork with speculative decoding through a small trained **helper model** (DFlash2, 16-token blocks checked as a tree) and a set of fused / specialised AMD kernels.
+- An agent loop whose prompt stays **cache-friendly** on hybrid (DeltaNet) models, with a **repeat guard**; it finished a 21-request, ~1M-token project with **75/75** hidden checks in **18 minutes**.
+
+## What is in this repo
+
+| Folder | What |
+|---|---|
+| `engine/` | llama.cpp fork with the speed work. Every change is switched by a `DAILY4B_*` environment variable (the name comes from the 4B engine it started in). `build_windows.cmd` builds it. |
+| `launch/serve_bonsai.cmd` | The server launcher with all switches set, as we run it daily. |
+| `harness/` | Agent loop (`milloop.py`) and the 1M-token project benchmark (`scenario.py`, hidden checks in `checks.py`, self-test with reference solutions). |
+| `sandbox/` | Rootless Podman sandbox that runs model-written code: no network, read-only inputs, CPU / memory / time limits. |
+| `results/` | The measured benchmark tables. |
+
+## Speed (RX 9070, Windows, ROCm 7.2, measured 2026-11-28)
+
+Writing speed in a conversation at different context lengths (helper on, greedy):
+
+| Context | 0 | 7k | 16k | 60k |
+|---|---|---|---|---|
+| **this engine** | ~170 tok/s | 132 tok/s | 127 tok/s | ~91 tok/s |
+| stock llama.cpp, Vulkan | 52.6 | 50.9 | 48.4 | 39.3 |
+
+Four-prompt benchmark: 184.5 tok/s. Prompt reading: ~850-950 tok/s.
+
+**Exactness:** the 8-bit-activation and attention-tile switches (`DAILY4B_Q8ACT`, `DAILY4B_FA_GQA4`, `DAILY4B_FA_GQA8`) are *not* bit-exact: perplexity +0.04-0.08% (within noise), same top token ~99.4% (llama.cpp's own large-batch kernels differ from single-token ones by about the same). Remove those three switches from the launcher for output identical to the exact path (about 9% slower).
+
+**Keep the context short.** At 128k tokens the 16 GB card needs an 8-bit KV cache next to the helper, and speed falls a lot (prompt reading ~300-380 tok/s, writing ~15-17 tok/s at 90-110k). The harness below keeps the context around 15-20k on purpose.
+
+## Models (not in this repo)
+
+| File | Size | Where |
+|---|---|---|
+| `Ternary-Bonsai-2.5-27B-Q2_0.gguf` | 7.15 GB | PrismML: https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-gguf (their license applies) |
+| `Bonsai25-DFlash2-b16-r16-Q4_K_M.gguf` (helper) | 1.06 GB | Our trained helper: *Hugging Face link coming* |
+
+Put both in a `models/` folder next to `launch/`, or set `BONSAI_MODELS` to their folder.
+
+## Build (Windows)
+
+Needs Visual Studio 2022 (C++), CMake + Ninja, and the AMD HIP SDK (ROCm 7.2 for Windows) at its default path. Target: gfx1201 (RX 9070 / 9070 XT).
+
+```
+engine\build_windows.cmd
+```
+
+The binaries land in `engine\bin`. (`build_windows.cmd nv` builds an NVIDIA CUDA variant, untested here for Bonsai.)
+
+## Run
+
+```
+launch\serve_bonsai.cmd
+```
+
+An OpenAI-compatible server starts at `http://127.0.0.1:8097` (`/v1/chat/completions`). Override `BONSAI_BIN` / `BONSAI_MODELS` to use other folders.
+
+## The 1M-token project benchmark
+
+A realistic long project instead of one huge prompt: a bakery billing and reporting tool built over **21 requests**, with **~985k tokens of material** arriving step by step:
+- sales exports in three formats;
+- a 157k-token tax regulation and a later amendment;
+- an API reference with a deprecated trap endpoint;
+- production logs that hide two incidents;
+- meeting transcripts with decisions buried in chatter;
+- two SVG pictures edited over several requests (including "undo the colour change from the first edit");
+- design records and "remind me" questions.
+
+Hidden checks score every request and the final project (75 checks). `selftest.py` proves the checks: two correct reference solutions pass everything, 17 planted defects are all caught, and an empty project scores 0/75.
+
+Results with Bonsai 2.5 27B (one run each, greedy, 30 actions per request):
+
+| Context policy | Requests fully right | Final project | Time | Context held (avg) |
+|---|---|---|---|---|
+| Base: attachments pasted into one long chat (128k window) | 20/21 | 74/75 | 100 min | 87.5k |
+| Harness, rebuilt prompt each action | 21/21 | 75/75 | 83 min | 15.6k |
+| **Harness, cache-friendly + repeat guard** (`--modes harness_ac --repeat-guard`) | 20/21 | **75/75** | **18 min** | 16.2k |
+| Recap-and-restart at 24k (EoCC from arXiv 2611.05306) | 19/21 | 73/75 | 14 min | 12.6k |
+
+What we learned:
+- **Long context is slow on this card.** Holding ~90k tokens, Bonsai wrote at ~17 tok/s; holding ~15k, it wrote at ~165-205 tok/s.
+- **Hybrid models need append-only prompts.** Bonsai's DeltaNet layers cannot be rewound to an arbitrary point, so llama-server can only resume a cached prompt from checkpoints at the start of the last user message. A harness that rebuilds its prompt re-reads it every action (4M tokens over the project). The cache-friendly harness rebuilds only every 8 actions and otherwise appends: 0.5M tokens re-read, 18 minutes instead of 83.
+- **Recaps lose details.** Only the harness modes (which keep one short line per past action) remembered the original logo colour twelve requests later.
+- **Greedy decoding gets stuck repeating an action.** The repeat guard re-asks with a warning and, if needed, removes that action type for one try.
+
+Run it (needs the sandbox image, see `sandbox/`):
+
+```
+python harness/selftest.py
+python harness/milloop.py --modes harness_ac --repeat-guard --tag mine
+python harness/summary.py mine
+```
+
+## License
+
+- `engine/`: llama.cpp (MIT, see `engine/LICENSE`) with our changes under the same license.
+- Everything else in this repo: MIT, see `LICENSE`.
+- The models keep their own licenses.

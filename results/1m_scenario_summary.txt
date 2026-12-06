@@ -1,0 +1,59 @@
+milloop main2: 1M-token project scenario, Bonsai 2.5 27B with helper, greedy, thinking off; server per mode: harness + nvidia = daily launcher (64k), base = 128k + 8-bit KV (needed for the window)
+
+| | base | harness | harness_ac | nvidia |
+|---|---|---|---|---|
+| requests run | 21 | 21 | 21 | 21 |
+| requests fully right (all checks) | 20/21 | 21/21 | 20/21 | 19/21 |
+| checks passed (per request) | 168/169 | 169/169 | 168/169 | 167/169 |
+| final project state | 74/75 | 75/75 | 75/75 | 73/75 |
+| total time | 100 min | 83 min | 18 min | 14 min |
+| actions | 141 | 270 | 223 | 260 |
+| ran out of actions | 0 | 1 | 1 | 1 |
+| repeats caught / still blocked | 0 / 0 | 0 / 0 | 7 / 0 | 0 / 0 |
+| tokens read (processed, after cache) | 0.79 M | 3.98 M | 0.48 M | 0.15 M |
+| tokens written | 43k | 68k | 80k | 90k |
+| reading speed | 237 tok/s | 883 tok/s | 805 tok/s | 601 tok/s |
+| writing speed | 17 tok/s | 165 tok/s | 205 tok/s | 197 tok/s |
+| context: average / peak | 87.5k / 109.5k | 15.6k / 34.6k | 16.2k / 34.3k | 12.6k / 24.0k |
+| handoffs / dropped messages | 0 / 213 | 0 / 0 | 0 / 0 | 9 / 0 |
+
+Per request (checks passed, minutes):
+| request | kind | base | harness | harness_ac | nvidia |
+|---|---|---|---|---|---|
+| 1 | code | 3/3, 5.6 min | 3/3, 0.4 min | 3/3, 0.3 min | 3/3, 0.3 min |
+| 2 | answer | 2/2, 0.3 min | 2/2, 0.1 min | 2/2, 0.1 min | 2/2, 0.1 min |
+| 3 | code | 15/15, 9.0 min | 15/15, 8.2 min | 15/15, 3.4 min (out of actions) | 15/15, 1.9 min |
+| 4 | svg | 6/6, 0.3 min | 6/6, 0.6 min | 6/6, 0.1 min | 6/6, 0.1 min |
+| 5 | code | 3/3, 8.9 min | 3/3, 1.8 min | 3/3, 0.5 min | 3/3, 0.7 min |
+| 6 | svg | 12/12, 0.6 min | 12/12, 0.5 min | 12/12, 0.2 min | 12/12, 0.1 min |
+| 7 | code | 2/2, 5.5 min | 2/2, 2.0 min | 2/2, 0.6 min | 2/2, 0.4 min |
+| 8 | code+svg | 10/10, 3.7 min | 10/10, 6.2 min | 10/10, 1.0 min | 10/10, 0.6 min |
+| 9 | answer | 2/2, 0.4 min | 2/2, 0.8 min | 2/2, 0.3 min | 2/2, 0.1 min |
+| 10 | code | 19/19, 10.5 min | 19/19, 7.9 min | 19/19, 1.3 min | 19/19, 0.9 min |
+| 11 | doc | 7/7, 2.9 min | 7/7, 2.1 min | 7/7, 2.5 min | 7/7, 0.6 min |
+| 12 | code | 4/4, 10.1 min | 4/4, 3.8 min | 3/4, 0.7 min | 4/4, 0.6 min |
+| 13 | code | 25/25, 2.7 min | 25/25, 4.7 min | 25/25, 0.9 min | 25/25, 0.4 min |
+| 14 | code | 4/4, 11.1 min | 4/4, 14.0 min (out of actions) | 4/4, 2.3 min | 4/4, 4.0 min |
+| 15 | code | 29/29, 1.8 min | 29/29, 4.2 min | 29/29, 0.9 min | 29/29, 0.3 min |
+| 16 | svg | 11/12, 4.6 min | 12/12, 1.2 min | 12/12, 0.1 min | 11/12, 0.5 min |
+| 17 | code | 1/1, 8.8 min | 1/1, 3.5 min | 1/1, 1.0 min | 1/1, 0.4 min |
+| 18 | doc | 7/7, 2.7 min | 7/7, 2.9 min | 7/7, 0.6 min | 7/7, 0.4 min |
+| 19 | answer | 1/1, 6.2 min | 1/1, 9.2 min | 1/1, 0.5 min | 1/1, 1.2 min |
+| 20 | answer | 3/3, 0.6 min | 3/3, 2.9 min | 3/3, 0.6 min | 3/3, 0.1 min |
+| 21 | code+doc | 2/2, 3.3 min | 2/2, 6.0 min | 2/2, 0.2 min | 1/2, 0.5 min (out of actions) |
+
+Writing speed by context size (all actions, tok/s):
+| context | base | harness | harness_ac | nvidia |
+|---|---|---|---|---|
+| 0-8k | - | 190 (42) | 203 (39) | 191 (82) |
+| 8-16k | - | 168 (94) | 178 (62) | 206 (71) |
+| 16-32k | - | 153 (128) | 204 (121) | 196 (107) |
+| 32-64k | - | 190 (6) | 307 (1) | - |
+| 64-96k | 17 (111) | - | - | - |
+| 96-140k | 14 (30) | - | - | - |
+
+Failed checks per mode (request: check):
+  base: 16: logo: croissant fill
+  harness: none
+  harness_ac: 12: version 0.3.0
+  nvidia: 16: logo: croissant fill; 21: version 1.0.0

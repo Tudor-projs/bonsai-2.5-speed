@@ -1,0 +1,13 @@
+# generated / local
+harness/material/
+harness/runs/
+harness/_refpkg/
+harness/*.log
+harness/*.out
+**/__pycache__/
+*.pyc
+engine/build*/
+engine/bin/
+engine/bin_nv/
+models/
+sandbox/ws/

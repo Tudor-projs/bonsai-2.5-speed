@@ -1,0 +1,9 @@
+# verifier sandbox: runs model-generated code only.
+# Built WITH network; always RUN with --network none (see sandbox_run.py). Non-root user, no host mounts except one workspace.
+FROM docker.io/library/python:3.12-slim
+RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 libxrender1 libxext6 libgomp1 \
+ && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir "cadquery>=2.4,<3" "pint>=0.24" "sympy>=1.13" "numpy>=1.26" "scipy>=1.13"
+RUN useradd -m -u 10001 sbx
+USER sbx
+WORKDIR /work
