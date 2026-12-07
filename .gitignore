@@ -11,3 +11,8 @@ engine/bin/
 engine/bin_nv/
 /models/
 sandbox/ws/
+launch/longchat_runs/
+launch/longchat600_runs/
+launch/*.log
+launch/*.out
+launch/bonsai_recaps.json

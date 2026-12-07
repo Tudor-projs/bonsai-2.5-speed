@@ -11,7 +11,8 @@ Fast local inference for **PrismML's Ternary Bonsai 2.5 27B** on a single **AMD 
 | Folder | What |
 |---|---|
 | `engine/` | llama.cpp fork with the speed work. Every change is switched by a `DAILY4B_*` environment variable (the name comes from the 4B engine it started in). `build_windows.cmd` builds it. |
-| `launch/serve_bonsai.cmd` | The server launcher with all switches set, as we run it daily. |
+| `launch/serve_bonsai.cmd` | The plain server launcher with all switches set, as we run it daily. |
+| `launch/bonsai.py` | **Recommended start:** the engine plus a context layer that keeps long chats at full speed (`--context-policy harness`, `handoff` or `off`). |
 | `harness/` | Agent loop (`milloop.py`) and the 1M-token project benchmark (`scenario.py`, hidden checks in `checks.py`, self-test with reference solutions). |
 | `sandbox/` | Rootless Podman sandbox that runs model-written code: no network, read-only inputs, CPU / memory / time limits. |
 | `results/` | The measured benchmark tables. |
@@ -32,7 +33,7 @@ Speed depends on what is being written, because the helper guesses predictable t
 
 **Exactness:** the 8-bit-activation and attention-tile switches (`DAILY4B_Q8ACT`, `DAILY4B_FA_GQA4`, `DAILY4B_FA_GQA8`) are *not* bit-exact: perplexity +0.04-0.08% (within noise), same top token ~99.4% (llama.cpp's own large-batch kernels differ from single-token ones by about the same). Remove those three switches from the launcher for output identical to the exact path (about 9% slower).
 
-**Don't run one endless chat.** Pasting everything into one growing conversation fills the 128k window; on the same project that wrote at 17 tok/s and took 100 minutes. Use the harness: it rebuilds a short prompt and keeps the server's prompt cache.
+**Long chats:** start the engine with `launch\bonsai.py` (see *Long chats at full speed* below). Without it, one ever-growing conversation fills the 128k window: on the 1M-token project that wrote at 17 tok/s and took 100 minutes.
 
 ## Models (not in this repo)
 
@@ -62,6 +63,43 @@ launch\serve_bonsai.cmd
 ```
 
 An OpenAI-compatible server starts at `http://127.0.0.1:8097` (`/v1/chat/completions`). Override `BONSAI_BIN` / `BONSAI_MODELS` to use other folders.
+
+## Long chats at full speed: context policies
+
+Start the engine through `launch\bonsai.py` and choose how long conversations are kept short:
+
+```
+python launch\bonsai.py --context-policy harness     (default)
+python launch\bonsai.py --context-policy handoff
+python launch\bonsai.py --context-policy off         (plain llama-server)
+```
+
+It starts the engine plus a small context layer in front of it, on the same port (8097). Any OpenAI-compatible app works unchanged. Arguments after `--` go to llama-server.
+
+**Shortening happens while you read.** The moment the model's reply ends, the context layer checks whether the conversation has grown long. If it has, it shortens it in the background and pre-loads the shortened prompt into the engine's cache, all during the time you spend reading the reply. Your next message then only has its own words to read, so the reply starts in under a second however long the chat has run. (If you answer before the background step is done, you wait only for the rest of it.)
+
+| Policy | How it keeps the conversation short | When the background step runs |
+|---|---|---|
+| `harness` | The latest messages stay word for word; older messages become one short line each; the oldest part becomes short notes written by the model. | When the word-for-word part passes 16k tokens (shortened to ~6k; the one-line part is folded into the notes past 6k). |
+| `handoff` | NVIDIA's method (arXiv 2611.05306): the model writes a recap, and the chat continues from the recap plus the newest messages. | When the conversation passes 18k tokens. |
+| `off` | Nothing. | Never. |
+
+Options: `--clip-at`, `--clip-to`, `--fold-at`, `--recap-at`, and `--max-context` (hard limit per request, 28k by default). `GET /bonsai/status` shows whether a background step is running.
+
+**Measured: a 600-message chat** (`launch\longchat600.py`; each message pastes ~1,000 characters of a document plus a question; three facts are stated in message 1 and asked for again every 100 messages):
+
+| | `harness` | `handoff` |
+|---|---|---|
+| Messages finished | 600/600 | 600/600 |
+| Writing speed, per 100 messages | 371 / 373 / 368 / 360 / 375 / 369 tok/s | 385 / 381 / 369 / 374 / 375 / 389 tok/s |
+| Wait before the first word | median 0.73 s, worst 0.94 s | median 0.71 s, worst 0.98 s |
+| Context held (average / peak) | 15.8k / 23.8k tokens | 9.6k / 18.2k tokens |
+| Facts recalled | 6/6 | 6/6 |
+| Background steps | 18, each needing 11-30 s of reading time | 11, each needing 7-10 s |
+
+With `off` (plain llama-server), a 120-message chat with larger pastes ran out of room at message 45. The writing speeds above are high because summarising this text is easy for the helper to guess; normal prose runs at ~157-200 tok/s.
+
+Which to choose: `harness` keeps more of the older messages (in the 1M-token project it was the one that remembered a small detail from twelve requests earlier); `handoff` holds a smaller context and its background steps are shorter.
 
 ## The 1M-token project benchmark
 
