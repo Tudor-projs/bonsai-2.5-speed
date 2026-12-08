@@ -81,6 +81,8 @@ launch\serve_bonsai.cmd
 
 An OpenAI-compatible server starts at `http://127.0.0.1:8097` (`/v1/chat/completions`). Override `BONSAI_BIN` / `BONSAI_MODELS` to use other folders.
 
+**Thinking:** Bonsai 2.5's chat template thinks by default (reasoning effort `xhigh`) unless the app sends `chat_template_kwargs: {"enable_thinking": false}`. All numbers in this README are with thinking off. Thinking does not change the speed per token, but each answer starts with a long reasoning part. `launch\bonsai.py --thinking off` (or `on`) sets it for every request, for apps that cannot send the setting; `auto` (the default) leaves it to the app.
+
 ## Long chats at full speed: context policies
 
 Start the engine through `launch\bonsai.py` and choose how long conversations are kept short:

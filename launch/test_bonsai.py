@@ -58,6 +58,16 @@ pre = B.template_text(nv); T("handoff: next request starts with the pre-loaded p
 small = conv(9); nv, ni = B.handoff_after(small, None, counter=cnt, recapper=fake_recap); T("handoff: nothing to do under recap-at", nv is None and len(rc) == 1)
 B.RECAPS.clear(); hh = conv(70); vs, isy = B.handoff_view(hh + [{"role": "user", "content": "q"}], cnt, fake_recap, threshold=B.A.max_context)
 T("handoff: hard limit recaps on the spot if the background step was missed", isy.get("sync_recap") and cnt(vs) <= B.A.max_context, isy)
+sent = []                                               # 12-08: background calls never think; --thinking forces the app's requests
+real_post = B.post_json; B.post_json = lambda path, req, *a, **k: (sent.append(req), {"choices": [{"message": {"content": "ok"}}]})[1]
+B.chat_once([{"role": "user", "content": "x"}], {"chat_template_kwargs": {"enable_thinking": True, "reasoning_effort": "xhigh"}}, 10)
+B.chat_once([{"role": "user", "content": "x"}], {}, 10); B.post_json = real_post
+T("background notes / recaps never think (even if the app asked for thinking)", all(r["chat_template_kwargs"]["enable_thinking"] is False for r in sent) and sent[0]["chat_template_kwargs"].get("reasoning_effort") == "xhigh", sent)
+B.A.thinking = "off"; r_off = B.apply_thinking({"messages": [], "chat_template_kwargs": {"reasoning_effort": "high"}})
+B.A.thinking = "on"; r_on = B.apply_thinking({"messages": []})
+B.A.thinking = "auto"; r_auto = B.apply_thinking({"messages": [], "chat_template_kwargs": {"enable_thinking": True}})
+T("--thinking off/on forces enable_thinking (keeps other settings); auto leaves the app's choice",
+  r_off["chat_template_kwargs"] == {"reasoning_effort": "high", "enable_thinking": False} and r_on["chat_template_kwargs"] == {"enable_thinking": True} and r_auto["chat_template_kwargs"] == {"enable_thinking": True}, (r_off, r_on, r_auto))
 x = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "  hello  ", "extra": 1}]
 T("conversation key ignores extra fields and outer spaces", B.nkey(x) == B.nkey([{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}]))
 print(f"\nTESTS {'PASSED' if all(ok) else 'FAILED'}: {sum(ok)}/{len(ok)}")

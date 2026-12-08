@@ -24,6 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
 ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("--context-policy", choices=["harness", "handoff", "off"], default="harness")
+ap.add_argument("--thinking", choices=["auto", "on", "off"], default="auto", help="auto = whatever the app sends (Bonsai's chat template thinks by default, effort xhigh); on / off = force it for every chat request. Background notes and recaps never think.")
 ap.add_argument("--port", type=int, default=8097, help="public port (apps connect here)")
 ap.add_argument("--host", default="127.0.0.1")
 ap.add_argument("--engine-port", type=int, default=8098, help="internal llama-server port")
@@ -205,9 +206,13 @@ def handoff_after(msgs_next, body, counter=None, recapper=None):
     recap = recapper(view); RECAPS[nkey(sysm + rest)] = recap
     return ho_build(sysm, rest + [{"role": "user", "content": PLACEHOLDER}], len(rest), recap), {"tokens_before": n, "recap_chars": len(recap)}
 # ------------------------------------------------------------------ model calls used by the policies
+def apply_thinking(req):
+    """--thinking on/off: set enable_thinking for every chat request (other template settings are kept); auto leaves the app's choice."""
+    if A.thinking == "auto" or not isinstance(req, dict): return req
+    return dict(req, chat_template_kwargs=dict(req.get("chat_template_kwargs") or {}, enable_thinking=A.thinking == "on"))
 def chat_once(msgs, body, max_tokens):
     req = {"messages": msgs, "temperature": 0, "max_tokens": max_tokens, "stream": False}
-    if body and "chat_template_kwargs" in body: req["chat_template_kwargs"] = body["chat_template_kwargs"]
+    req["chat_template_kwargs"] = dict((body or {}).get("chat_template_kwargs") or {}, enable_thinking=False)   # background notes / recaps never think
     return (post_json("/v1/chat/completions", req)["choices"][0]["message"].get("content") or "").strip()
 def engine_recap(view, body):
     m = list(view)
@@ -290,6 +295,9 @@ class H(BaseHTTPRequestHandler):
         self._forward("GET")
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if A.thinking != "auto" and self.path.rstrip("/") in ("/v1/chat/completions", "/chat/completions"):
+            try: body = json.dumps(apply_thinking(json.loads(body))).encode()
+            except Exception as e: log(f"--thinking: request left unchanged ({type(e).__name__})")
         if A.context_policy == "off" or self.path.rstrip("/") not in ("/v1/chat/completions", "/chat/completions"):
             self._forward("POST", body); return
         req = msgs = None
