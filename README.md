@@ -44,6 +44,23 @@ Speed depends on what is being written, because the helper guesses predictable t
 
 Put both in a `models/` folder next to `launch/`, or set `BONSAI_MODELS` to their folder.
 
+## Why there is no bigger helper
+
+Two methods were tried to create a new, bigger helper that beats the published one. Both were measured against it on: tokens accepted per check on held-out answers from sources never used in training (chat, non-English, maths, code, creative writing, tool calls, long documents), engine speed, and the 1M-token project below.
+
+| | **Published helper** | Retrained on more data | 8-layer helper |
+|---|---|---|---|
+| Size | 1.9B, 5 layers | 1.9B, 5 layers | 2.9B, 8 layers |
+| File (Q4_K_M) | 1.06 GB | 1.06 GB | 1.63 GB |
+| Training on Bonsai 2.5 answers | 3,960 answers | + 4,715 more (adds non-English, tool calls, long documents) | + the same 4,715 |
+| Tokens accepted per check (held-out average) | 4.86 | 4.89 (+0.6%) | 4.87 (+0.3%) |
+| Write speed: chat / code / 18k document | 156 / 432 / 86 tok/s | 155 / 434 / 86 tok/s | 141 / 346 / 78 tok/s |
+| 1M-token project (final checks) | 75/75 | 75/75 | 75/75 |
+
+- **More data barely moved it.** The only gains were where the data was new: tool calls +2.1%, non-English +0.9%.
+- **More layers didn't help, and a bigger helper costs time on every step.** The 8-layer helper is 9-20% slower; to break even it would need about 8% more accepted tokens, and it got 0.3%.
+- **Caveat:** the extra layers were made by copying existing ones and trained with LoRA only (what fits on a 16 GB card). A larger helper trained fully on much more data might do better; that was not tested.
+
 ## Build (Windows)
 
 Needs Visual Studio 2022 (C++), CMake + Ninja, and the AMD HIP SDK (ROCm 7.2 for Windows) at its default path. Target: gfx1201 (RX 9070 / 9070 XT).
