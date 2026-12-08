@@ -11,7 +11,7 @@ Fast local inference for **PrismML's Ternary Bonsai 2.5 27B** on a single **AMD 
 | Folder | What |
 |---|---|
 | `engine/` | llama.cpp fork with the speed work. Every change is switched by a `DAILY4B_*` environment variable (the name comes from the 4B engine it started in). `build_windows.cmd` builds it. |
-| `launch/serve_bonsai.cmd` | The plain server launcher with all switches set, as we run it daily. |
+| `launch/serve_bonsai.cmd` | The plain server launcher with all switches set, with the settings used daily. |
 | `launch/bonsai.py` | **Recommended start:** the engine plus a context layer that keeps long chats at full speed (`--context-policy harness`, `handoff` or `off`). |
 | `harness/` | Agent loop (`milloop.py`) and the 1M-token project benchmark (`scenario.py`, hidden checks in `checks.py`, self-test with reference solutions). |
 | `sandbox/` | Rootless Podman sandbox that runs model-written code: no network, read-only inputs, CPU / memory / time limits. |
@@ -29,7 +29,7 @@ The context averaged 16k and never passed 34k, although ~1M tokens of material a
 
 **Engine alone vs stock llama.cpp** (same card, short context): ~170-185 tok/s vs 52.6 tok/s (llama.cpp with Vulkan). Prompt reading: ~850-950 tok/s.
 
-Speed depends on what is being written, because the helper guesses predictable text better: in our tests plain prose ran at ~157 tok/s and code at up to ~430 tok/s.
+Speed depends on what is being written, because the helper guesses predictable text better: in testing, plain prose ran at ~157 tok/s and code at up to ~430 tok/s.
 
 **Exactness:** the 8-bit-activation and attention-tile switches (`DAILY4B_Q8ACT`, `DAILY4B_FA_GQA4`, `DAILY4B_FA_GQA8`) are *not* bit-exact: perplexity +0.04-0.08% (within noise), same top token ~99.4% (llama.cpp's own large-batch kernels differ from single-token ones by about the same). Remove those three switches from the launcher for output identical to the exact path (about 9% slower).
 
@@ -40,7 +40,7 @@ Speed depends on what is being written, because the helper guesses predictable t
 | File | Size | Where |
 |---|---|---|
 | `Ternary-Bonsai-2.5-27B-Q2_0.gguf` | 7.15 GB | PrismML: https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-gguf (their license applies) |
-| `Bonsai25-DFlash2-b16-r16-Q4_K_M.gguf` (helper) | 1.06 GB | **[I3lueee/Bonsai-2.5-27B-DFlash2-b16-helper-GGUF](https://huggingface.co/I3lueee/Bonsai-2.5-27B-DFlash2-b16-helper-GGUF)** - our refit of [z-lab/Qwen3.8-27B-DFlash2](https://huggingface.co/z-lab/Qwen3.8-27B-DFlash2) (via [naklitechie/Qwen3.8-27B-DFlash2-ternary-bonsai2](https://huggingface.co/naklitechie/Qwen3.8-27B-DFlash2-ternary-bonsai2), both Apache 2.0): retrained on ~4,000 of Bonsai 2.5's own answers, then again for 16-token blocks. That took the four-prompt benchmark from 144.9 to 168.8 tok/s together with engine fixes (+6.3% from the first refit alone). |
+| `Bonsai25-DFlash2-b16-r16-Q4_K_M.gguf` (helper) | 1.06 GB | **[I3lueee/Bonsai-2.5-27B-DFlash2-b16-helper-GGUF](https://huggingface.co/I3lueee/Bonsai-2.5-27B-DFlash2-b16-helper-GGUF)** - a refit of [z-lab/Qwen3.8-27B-DFlash2](https://huggingface.co/z-lab/Qwen3.8-27B-DFlash2) (via [naklitechie/Qwen3.8-27B-DFlash2-ternary-bonsai2](https://huggingface.co/naklitechie/Qwen3.8-27B-DFlash2-ternary-bonsai2), both Apache 2.0): retrained on ~4,000 of Bonsai 2.5's own answers, then again for 16-token blocks. That took the four-prompt benchmark from 144.9 to 168.8 tok/s together with engine fixes (+6.3% from the first refit alone). |
 
 Put both in a `models/` folder next to `launch/`, or set `BONSAI_MODELS` to their folder.
 
@@ -140,7 +140,7 @@ Results with Bonsai 2.5 27B (one run each, greedy, 30 actions per request):
 | **Harness, cache-friendly + repeat guard** (`--modes harness_ac --repeat-guard`) | 20/21 | **75/75** | **18 min** | 16.2k |
 | Recap-and-restart at 24k (EoCC from arXiv 2611.05306) | 19/21 | 73/75 | 14 min | 12.6k |
 
-What we learned:
+Findings:
 - **Long context is slow on this card.** Holding ~90k tokens, Bonsai wrote at ~17 tok/s; holding ~15k, it wrote at ~165-205 tok/s.
 - **Hybrid models need append-only prompts.** Bonsai's DeltaNet layers cannot be rewound to an arbitrary point, so llama-server can only resume a cached prompt from checkpoints at the start of the last user message. A harness that rebuilds its prompt re-reads it every action (4M tokens over the project). The cache-friendly harness rebuilds only every 8 actions and otherwise appends: 0.5M tokens re-read, 18 minutes instead of 83.
 - **Recaps lose details.** Only the harness modes (which keep one short line per past action) remembered the original logo colour twelve requests later.
@@ -156,7 +156,7 @@ python harness/summary.py mine
 
 ## License
 
-- `engine/`: llama.cpp (MIT, see `engine/LICENSE`) with our changes under the same license.
+- `engine/`: llama.cpp (MIT, see `engine/LICENSE`) with the changes in this repo under the same license.
 - Everything else in this repo: MIT, see `LICENSE`.
 - The models keep their own licenses.
 
