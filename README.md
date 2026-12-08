@@ -97,11 +97,11 @@ It starts the engine plus a small context layer in front of it, on the same port
 
 | Policy | How it keeps the conversation short | When the background step runs |
 |---|---|---|
-| `harness` | The latest messages stay word for word; older messages become one short line each; the oldest part becomes short notes written by the model. | When the word-for-word part passes 16k tokens (shortened to ~6k; the one-line part is folded into the notes past 6k). |
+| `harness` | The latest messages stay word for word; older messages become one short line each. Before a message is shortened, the model reads it in full once and writes its facts into short notes (a later change replaces the old value), so nothing is lost when the line keeps only its first 160 characters. | When the word-for-word part passes 16k tokens (shortened to ~6k; the oldest lines are dropped past 6k, their facts are already in the notes). |
 | `handoff` | NVIDIA's method (arXiv 2611.05306): the model writes a recap, and the chat continues from the recap plus the newest messages. | When the conversation passes 18k tokens. |
 | `off` | Nothing. | Never. |
 
-Options: `--clip-at`, `--clip-to`, `--fold-at`, `--recap-at`, and `--max-context` (hard limit per request, 28k by default). `GET /bonsai/status` shows whether a background step is running.
+Options: `--clip-at`, `--clip-to`, `--fold-at`, `--recap-at`, `--notes-tokens` (longest notes, 1,200 by default), and `--max-context` (hard limit per request, 28k by default). `GET /bonsai/status` shows whether a background step is running.
 
 **Measured: a 600-message chat** (`launch\longchat600.py`; each message pastes ~1,000 characters of a document plus a question; three facts are stated in message 1 and asked for again every 100 messages):
 
@@ -113,6 +113,19 @@ Options: `--clip-at`, `--clip-to`, `--fold-at`, `--recap-at`, and `--max-context
 | Context held (average / peak) | 15.8k / 23.8k tokens | 9.6k / 18.2k tokens |
 | Facts recalled | 6/6 | 6/6 |
 | Background steps | 18, each needing 11-30 s of reading time | 11, each needing 7-10 s |
+
+The background-step times above were measured before the correction fix below; with it, `harness` steps take 23-30 s (the model now reads old messages in full before shortening them).
+
+**Measured: a correction halfway through** (`launch\longchat_correction.py`): the same 600-message chat, but message 301 changes two of the three facts (the third stays as a control), and they are asked for every 50 messages. In the *hidden* version the correction sits at the end of a long document message, past the 160 characters a one-line summary keeps.
+
+| After the correction (7 checks, messages 310-600) | `harness` | `handoff` |
+|---|---|---|
+| Plain correction: new values / old value came back | 7/7 / 0 | 7/7 / 0 |
+| Hidden correction: new values / old value came back | 7/7 / 0 (1/7 before the fix) | 7/7 / 0 |
+| Background step | 23-30 s | 7-10 s |
+| Wait before the first word (worst) | 0.95 s | 0.99 s* |
+
+*Measured on the hidden-correction run; during the plain run an unrelated job loaded the PC's CPU (recall unaffected).
 
 With `off` (plain llama-server), a 120-message chat with larger pastes ran out of room at message 45. The writing speeds above are high because summarising this text is easy for the helper to guess; normal prose runs at ~157-200 tok/s.
 

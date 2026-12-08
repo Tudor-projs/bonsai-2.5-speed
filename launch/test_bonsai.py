@@ -14,6 +14,9 @@ def conv(n, size=2000, sysmsg=True):
 notes_calls = []
 def fake_notes(notes, lines, body=None): notes_calls.append(lines.count("\n") + 1); return f"NOTES v{len(notes_calls)} (prev: {notes[:20]})"
 B.write_notes = fake_notes
+facts_calls = []
+def fake_facts(notes, text, body=None): facts_calls.append(text); return f"FACTS v{len(facts_calls)}"
+B.write_facts = fake_facts
 B.PLANS.clear()
 c1 = conv(11); v, i = B.harness_view(c1, cnt); T("harness: short chat untouched", v == c1 and i["c"] == 0)
 nv, ni = B.harness_after(c1, None); T("harness: no background work while the full part is small", nv is None, ni)
@@ -27,15 +30,24 @@ T("harness: next request = exactly the pre-loaded prefix + the new message (cach
 nxt2 = nxt + [{"role": "assistant", "content": "answer " + "a" * 400}, {"role": "user", "content": "third"}]
 v3, i3 = B.harness_view(nxt2, cnt); T("harness: later requests keep the same plan (prompt only grows at its end)", B.template_text(v3).startswith(B.template_text(v2)[:-len("<assistant>")].rsplit("<user>next question", 1)[0]), i3)
 huge = conv(400, 1200)                                  # very long chat: many old lines -> fold into notes
-B.PLANS.clear(); notes_calls.clear()
+B.PLANS.clear(); notes_calls.clear(); facts_calls.clear()
 for n in range(40, 401, 20):
     vv, ii = B.harness_after(huge[: 1 + n], None)
 vlast, ilast = B.harness_view(huge, cnt)
-T("harness: very long chat folds old lines into long-term notes", notes_calls and "LONG-TERM NOTES" in vlast[1]["content"], (len(notes_calls), ilast))
+T("harness: very long chat keeps long-term notes (written by the full-text read)", facts_calls and "LONG-TERM NOTES" in vlast[1]["content"], (len(facts_calls), ilast))
+T("harness: folding old lines costs no second notes rewrite (they were read in full already)", not notes_calls and ilast["f"] > 0, (len(notes_calls), ilast))
 T("harness: very long chat stays bounded (well under the hard limit)", cnt(vlast) <= B.A.max_context, cnt(vlast))
 T("harness: one-line block stays under fold-at", sum(B.ntok_text(l) + 1 for l in B.h_lines(huge[1:], ilast["f"], ilast["c"])) <= B.A.fold_at, ilast)
 B.PLANS.clear(); hp = conv(30, 9000)                    # huge pastes, no background step -> hard limit applies on the spot
 vh, ih = B.harness_view(hp, cnt); T("harness: hard limit holds without any background step", cnt(vh) <= B.A.max_context and vh[-1] == hp[-1], (cnt(vh), ih))
+B.PLANS.clear(); facts_calls.clear()                   # 12-08: a correction at the END of a long message must reach the notes before the line clip drops it
+bur = conv(41); bur[3] = {"role": "user", "content": "msg 2 " + "w" * 1900 + " Also: the door code changed to 9052."}
+nv, ni = B.harness_after(bur, None); line2 = B.h_lines(bur[1:], 0, ni["c"])[2]
+T("harness: messages are read in full before they become one-liners (end-of-message correction reaches the notes step)", facts_calls and "door code changed to 9052" in facts_calls[0] and "9052" not in line2, (len(facts_calls), line2[-60:]))
+T("harness: the notes from that full read are in the next prompt", "LONG-TERM NOTES" in nv[1]["content"] and "FACTS v1" in nv[1]["content"])
+T("harness: the full-text read stays bounded for huge pastes", len(B.h_full_text(hp[1:], 0, 29)) <= 60000, len(B.h_full_text(hp[1:], 0, 29)))
+T("notes are capped (background steps stay short)", B.A.notes_tokens <= 1500 and "drop the oldest summaries, never a fact" in B.FACTS_PROMPT)
+T("notes, full-read and recap prompts all say the newest value wins", "newest value" in B.NOTES_PROMPT and "replace the old value" in B.FACTS_PROMPT and "newest value" in B.COMPACT)
 rc = []
 def fake_recap(view, body=None): rc.append(len(view)); return f"RECAP {len(rc)}"
 B.RECAPS.clear(); cv = conv(39)                         # ~19.5k > recap-at 18k

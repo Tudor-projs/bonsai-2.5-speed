@@ -33,7 +33,8 @@ ap.add_argument("--clip-to", type=int, default=6000, help="harness: ... down to 
 ap.add_argument("--fold-at", type=int, default=6000, help="harness: fold the oldest one-line summaries into notes past this (tokens)")
 ap.add_argument("--clip", type=int, default=160, help="harness: characters kept per older message")
 ap.add_argument("--recap-at", type=int, default=18000, help="handoff: write a recap once the conversation passes this (tokens)")
-ap.add_argument("--recap-tokens", type=int, default=8000, help="longest recap / notes the model may write")
+ap.add_argument("--recap-tokens", type=int, default=8000, help="longest handoff recap the model may write")
+ap.add_argument("--notes-tokens", type=int, default=1200, help="harness: longest long-term notes the model may write (keeps background steps short)")
 ap.add_argument("--launcher", default=os.path.join(HERE, "serve_bonsai.cmd"))
 ap.add_argument("--no-engine", action="store_true", help="do not start llama-server (one is already running on --engine-port)")
 ap.add_argument("--log", default=os.path.join(HERE, "bonsai_context.log"))
@@ -110,7 +111,22 @@ PLANS = {}                          # key(prefix) -> {"c": first full message, "
 NOTES_SYS = "You keep concise long-term notes of a conversation."
 NOTES_PROMPT = ("Below are the current long-term notes of a conversation and older messages (one line each). Rewrite them as updated long-term notes: "
                 "keep every fact the user may need later (names, numbers, codes, decisions, preferences, open tasks) with exact values, and drop chatter. "
+                "If a later message changes or corrects an earlier fact, keep only the newest value and note that it changed. "
                 "Plain text, at most about 600 words.\n\nCURRENT NOTES:\n{notes}\n\nOLDER MESSAGES:\n{lines}")
+FACTS_PROMPT = ("Below are the current long-term notes of a conversation and the FULL text of messages that are about to be shortened to one line each "
+                "(the end of a long message would otherwise be lost). Rewrite the notes so nothing important is lost: keep every fact the user may need later "
+                "(names, numbers, codes, decisions, instructions, preferences, open tasks) with exact values; for pasted documents a short summary is enough. "
+                "If a message changes or corrects an earlier fact, replace the old value with the new one and note that it changed; never keep a replaced "
+                "value as current. Put the facts first and short document summaries last; when space runs out, drop the oldest summaries, never a fact. "
+                "Plain text, at most about 500 words.\n\nCURRENT NOTES:\n{notes}\n\nMESSAGES ABOUT TO BE SHORTENED:\n{lines}")
+def clip_ht(s, n):
+    """Head + tail clip (keeps the end of a long message, where corrections often sit)."""
+    s = " ".join(str(s).split())
+    return s if len(s) <= n else s[: n * 2 // 3] + " [...] " + s[-(n // 3):]
+def h_full_text(rest, a, b, budget=48000):
+    """Full text of messages a..b-1 for the notes step before they are shortened; head+tail clip per message keeps it within about 12k tokens."""
+    per = max(600, budget // max(1, b - a))
+    return "\n\n".join(f"[{i + 1}] {rest[i].get('role')}: {clip_ht(text_of(rest[i]), min(per, 8000))}" for i in range(a, b))
 def h_lines(rest, f, c): return [f"[{i + 1}] {rest[i].get('role')}: {clip(text_of(rest[i]), A.clip)}" for i in range(f, c)]
 def h_build(sysm, rest, plan, cap_recent=None):
     c = min((plan or {}).get("c", 0), len(rest)); f = min((plan or {}).get("f", 0), c); notes = (plan or {}).get("notes")
@@ -122,26 +138,31 @@ def h_build(sysm, rest, plan, cap_recent=None):
     recent = rest[c:]
     if cap_recent: recent = [dict(m, content=clip(m["content"], cap_recent)) if isinstance(m.get("content"), str) and len(m["content"]) > cap_recent and i < len(recent) - 1 else m for i, m in enumerate(recent)]
     return sysm + (with_prefix(recent, "\n\n".join(parts)) if parts else recent)
-def h_replan(rest, plan, notes_writer):
-    """New plan for a conversation whose full part grew past --clip-at: move the cut so the full part is about --clip-to; fold old lines if needed."""
-    plan = dict(plan or {"c": 0, "f": 0, "notes": None}); n = len(rest)
+def h_replan(rest, plan, notes_writer, facts_writer=None):
+    """New plan for a conversation whose full part grew past --clip-at: move the cut so the full part is about --clip-to; fold old lines if needed.
+    facts_writer (2026-12-08): before messages become one-liners, the model reads their full text once and updates the notes (a correction at
+    the end of a long message used to be lost by the 160-character line clip)."""
+    plan = dict(plan or {"c": 0, "f": 0, "notes": None}); n = len(rest); old_c = plan["c"]
     c, acc = n, 0
     while c > plan["c"] + 1 and acc + msg_tokens(rest[c - 1]) <= A.clip_to: c -= 1; acc += msg_tokens(rest[c])
     c = max(c, plan["c"]); c = min(c, n - 1)
     while 0 < c < n and rest[c].get("role") == "tool": c -= 1
+    if facts_writer and c > old_c:
+        plan["notes"] = facts_writer(plan.get("notes") or "(none yet)", h_full_text(rest, old_c, c))
     plan["c"] = c
     lines_tok = sum(ntok_text(l) + 1 for l in h_lines(rest, plan["f"], c))
     if lines_tok > A.fold_at:                                      # fold the oldest lines into long-term notes, keep the newest half as lines
         f2, acc = c, 0
         while f2 > plan["f"] and acc + ntok_text(h_lines(rest, f2 - 1, f2)[0]) + 1 <= A.fold_at // 2: f2 -= 1; acc += ntok_text(h_lines(rest, f2, f2 + 1)[0]) + 1
-        plan["notes"] = notes_writer(plan.get("notes") or "(none yet)", "\n".join(h_lines(rest, plan["f"], f2)))
+        if not facts_writer:                                       # with the full-text read every folded line was already read in full into the notes -> just drop it
+            plan["notes"] = notes_writer(plan.get("notes") or "(none yet)", "\n".join(h_lines(rest, plan["f"], f2)))
         plan["f"] = f2
     return plan
 def harness_view(msgs, counter, body=None):
     sysm, rest = split_system(msgs); k, plan = longest(PLANS, sysm, rest)
     view = h_build(sysm, rest, plan); info = {"plan_from": k, "c": (plan or {}).get("c", 0), "f": (plan or {}).get("f", 0), "notes": bool((plan or {}).get("notes"))}
     if counter(view) > A.max_context:                                 # hard limit (rare: background work missed, or a huge paste)
-        plan = h_replan(rest, plan, lambda notes, lines: write_notes(notes, lines, body)); PLANS[nkey(sysm + rest)] = plan
+        plan = h_replan(rest, plan, lambda notes, lines: write_notes(notes, lines, body), lambda notes, text: write_facts(notes, text, body)); PLANS[nkey(sysm + rest)] = plan
         view = h_build(sysm, rest, plan); info.update(sync_replan=True, c=plan["c"])
         for cap in (6000, 2000):
             if counter(view) <= A.max_context: break
@@ -152,7 +173,7 @@ def harness_after(msgs_next, body):
     sysm, rest = split_system(msgs_next); k, plan = longest(PLANS, sysm, rest)
     full = sum(msg_tokens(m) for m in rest[(plan or {}).get("c", 0):])
     if full <= A.clip_at: return None, {"full": full}
-    plan = h_replan(rest, plan, lambda notes, lines: write_notes(notes, lines, body)); PLANS[nkey(sysm + rest)] = plan
+    plan = h_replan(rest, plan, lambda notes, lines: write_notes(notes, lines, body), lambda notes, text: write_facts(notes, text, body)); PLANS[nkey(sysm + rest)] = plan
     return h_build(sysm, rest + [{"role": "user", "content": PLACEHOLDER}], plan), {"full_before": full, "c": plan["c"], "f": plan["f"], "notes": bool(plan.get("notes"))}
 # ------------------------------------------------------------------ policy: handoff (NVIDIA EoCC)
 COMPACT = ("Stop. Write only a concise handoff recap of this conversation so far; do not answer the last message yet.\n"
@@ -162,6 +183,8 @@ COMPACT = ("Stop. Write only a concise handoff recap of this conversation so far
            "2. Relevant facts with exact values (names, numbers, codes, file names, code identifiers) and where they came from.\n"
            "3. What was solved, what worked, what remains open, what failed.\n"
            "4. What the user asked for most recently and what should happen next.\n"
+           "5. If something was changed or corrected later (also anything in an earlier recap), keep only the newest value and say that it changed; "
+           "never present a replaced value as current. Carry over everything from an earlier recap that is still true.\n"
            "Do not invent anything. Write the recap as plain text.")
 RECAPS = {}
 def ho_build(sysm, rest, k, recap): return sysm + (with_prefix(rest[k:], "HANDOFF RECAP (the earlier conversation, summarised):\n" + recap) if recap else rest[k:])
@@ -191,8 +214,10 @@ def engine_recap(view, body):
     if m and m[-1].get("role") == "user" and isinstance(m[-1].get("content"), str): m[-1] = dict(m[-1], content=m[-1]["content"] + "\n\n" + COMPACT)
     else: m.append({"role": "user", "content": COMPACT})
     return chat_once(m, body, A.recap_tokens)
+def write_facts(notes, text, body):
+    return chat_once([{"role": "system", "content": NOTES_SYS}, {"role": "user", "content": FACTS_PROMPT.format(notes=notes, lines=text)}], body, A.notes_tokens)
 def write_notes(notes, lines, body):
-    return chat_once([{"role": "system", "content": NOTES_SYS}, {"role": "user", "content": NOTES_PROMPT.format(notes=notes, lines=lines)}], body, A.recap_tokens)
+    return chat_once([{"role": "system", "content": NOTES_SYS}, {"role": "user", "content": NOTES_PROMPT.format(notes=notes, lines=lines)}], body, A.notes_tokens)
 def preload(view_with_placeholder, body):
     """Process the prompt the next request will start with, so it is in the engine's cache when the user's next message arrives."""
     text = template_text(view_with_placeholder, body); i = text.find(PLACEHOLDER)

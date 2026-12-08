@@ -16,3 +16,4 @@ launch/longchat600_runs/
 launch/*.log
 launch/*.out
 launch/bonsai_recaps.json
+/launch/longchat_correction_runs/
