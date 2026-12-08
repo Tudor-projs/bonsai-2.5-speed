@@ -31,6 +31,17 @@ The context averaged 16k and never passed 34k, although ~1M tokens of material a
 
 Speed depends on what is being written, because the helper guesses predictable text better: in testing, plain prose ran at ~157 tok/s and code at up to ~430 tok/s.
 
+**Mainline llama.cpp with the same helper** (same 5 prompts, greedy, 256 tokens, thinking off, same model and helper files, 2 rounds):
+
+| Setup | Average | chat / code / story / explanation / 18k document |
+|---|---|---|
+| mainline llama.cpp (b12483), Vulkan, no helper | 53.2 tok/s | 54.5 / 54.4 / 54.3 / 54.4 / 48.5 |
+| mainline Vulkan + this helper (`--spec-type draft-dflash2`) | 13.0 tok/s (0% of guesses accepted) | 13.6 / 13.6 / 11.5 / 13.5 / 12.6 |
+| mainline ROCm + this helper | 11.9 tok/s (0% accepted) | 12.2 / 12.2 / 12.3 / 12.2 / 10.6 |
+| **this fork + this helper** (tree of 16 + kernels) | **188.4 tok/s** | 169.2 / 430.0 / 114.5 / 143.2 / 85.3 |
+
+Mainline loads the helper but accepts none of its guesses. The likely cause: Bonsai stores its token table and output head in a rotated (Hadamard) form; this fork's helper code undoes the rotation, mainline's DFlash2 code currently does not. So the speedup needs this fork. On chat, code and the 18k document, this fork's output matched stock mainline Vulkan word for word (story and explanation differ slightly, from the 8-bit activations below).
+
 **Exactness:** the 8-bit-activation and attention-tile switches (`DAILY4B_Q8ACT`, `DAILY4B_FA_GQA4`, `DAILY4B_FA_GQA8`) are *not* bit-exact: perplexity +0.04-0.08% (within noise), same top token ~99.4% (llama.cpp's own large-batch kernels differ from single-token ones by about the same). Remove those three switches from the launcher for output identical to the exact path (about 9% slower).
 
 **Long chats:** start the engine with `launch\bonsai.py` (see *Long chats at full speed* below). Without it, one ever-growing conversation fills the 128k window: on the 1M-token project that wrote at 17 tok/s and took 100 minutes.
