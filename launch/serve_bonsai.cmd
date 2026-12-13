@@ -154,6 +154,11 @@ rem 11-28: above 20,480 keys one 16x8 tile reads K/V once
 
 set DAILY4B_FA_GQA8=20480
 
+rem 12-13: with an 8-bit cache (-ctk q8_0 -ctv q8_0, needed for 128k on 16 GB) the tree-check attention reads the cache directly instead of
+rem converting all of it to f16 every step: ~41k deep 98 -> 252 tok/s (greedy), texts identical. No effect on the default f16 cache.
+
+set DAILY4B_FA_Q8=1
+
 rem Where the engine binaries and the two model files are (override by setting these before calling this script):
 if not defined BONSAI_BIN set BONSAI_BIN=%~dp0..\engine\bin
 if not defined BONSAI_MODELS set BONSAI_MODELS=%~dp0..\models

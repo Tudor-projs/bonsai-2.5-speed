@@ -12,7 +12,8 @@ Fast local inference for **PrismML's Ternary Bonsai 2.5 27B** on a single **AMD 
 |---|---|
 | `engine/` | llama.cpp fork with the speed work. Every change is switched by a `DAILY4B_*` environment variable (the name comes from the 4B engine it started in). `build_windows.cmd` builds it. |
 | `launch/serve_bonsai.cmd` | The plain server launcher with all switches set, with the settings used daily. |
-| `launch/bonsai.py` | **Recommended start:** the engine plus a context layer that keeps long chats at full speed (`--context-policy harness`, `handoff` or `off`). |
+| `launch/bonsai.py` | **Recommended start:** the engine plus a context layer. Three start modes (`normal`, `harness`, `nvidia`) or `custom`; a small menu when started without options. |
+| `launch/start_bonsai.cmd` | Double-click start: opens the mode menu (or pass a mode, e.g. `start_bonsai.cmd normal`). |
 | `harness/` | Agent loop (`milloop.py`) and the 1M-token project benchmark (`scenario.py`, hidden checks in `checks.py`, self-test with reference solutions). |
 | `sandbox/` | Rootless Podman sandbox that runs model-written code: no network, read-only inputs, CPU / memory / time limits. |
 | `results/` | The measured benchmark tables. |
@@ -94,14 +95,82 @@ An OpenAI-compatible server starts at `http://127.0.0.1:8097` (`/v1/chat/complet
 
 **Thinking:** Bonsai 2.5's chat template thinks by default (reasoning effort `xhigh`) unless the app sends `chat_template_kwargs: {"enable_thinking": false}`. All numbers in this README are with thinking off. Thinking does not change the speed per token, but each answer starts with a long reasoning part. `launch\bonsai.py --thinking off` (or `on`) sets it for every request, for apps that cannot send the setting; `auto` (the default) leaves it to the app.
 
-## Long chats at full speed: context policies
-
-Start the engine through `launch\bonsai.py` and choose how long conversations are kept short:
+## Start modes
 
 ```
-python launch\bonsai.py --context-policy harness     (default)
-python launch\bonsai.py --context-policy handoff
-python launch\bonsai.py --context-policy off         (plain llama-server)
+launch\start_bonsai.cmd                    (double-click: a menu asks for the mode)
+python launch\bonsai.py normal | harness | nvidia
+python launch\bonsai.py custom [options] [-- extra llama-server args]
+```
+
+| Mode | What it sets up | For |
+|---|---|---|
+| `normal` | Engine at **112k tokens** with the 8-bit cache and the q8-reading attention (`DAILY4B_FA_Q8`); no compaction. | One long answer in a single pass (e.g. 50-110k tokens of thinking on a hard problem). |
+| `harness` | Our context policy with its published settings (below), engine at 64k f16, plus the **long-answer handover**. | Daily use: long chats and long answers, fastest overall. |
+| `nvidia` | NVIDIA's handoff policy with its published settings (below), engine at 64k f16, plus the long-answer handover. | The same, with NVIDIA's recap method. |
+| `custom` | Any options; options not given keep the `harness` defaults. Options without a mode word also mean custom, so old command lines keep working. | Experiments. |
+
+**Why 112k and not 128k:** on a 16 GB card the 8-bit cache for 128k plus the model and helper overflow the card's memory; the engine then
+runs ~25% slower even on short answers (measured: 128k 135 tok/s, 112k 174 tok/s, 96k 176 tok/s on the same short prompt). 112k is the
+largest size that fits.
+
+**The 8-bit cache switch (`DAILY4B_FA_Q8`, now on in `serve_bonsai.cmd`):** without it the tree-check attention converts the whole 8-bit
+cache to f16 at every step, which gets slower the deeper the answer goes. With it the attention reads the 8-bit cache directly. Measured
+41k tokens deep on the 128k setup: 98 -> 252 tok/s (greedy), 70 -> 224 tok/s (temperature 0.6), text byte-identical. It has no effect on
+the default f16 cache.
+
+### Long answers: the long-answer handover
+
+The context policies below keep a **conversation** short. A single **answer** can still outgrow the engine's window - a thinking model on a
+hard coding problem can write 50-130k tokens of reasoning before it answers, and at 64k the answer used to stop mid-thought. In `harness`
+and `nvidia` mode (and `custom`, `--think-budget`) the answer is written in pieces instead:
+
+1. The request carries one rule: the reasoning budget per context (50,000 tokens), that token use will be shown when it gets close, and
+   that at 90% the model writes a handoff note to itself.
+2. The model's thinking runs untouched until 80% (40k), where one line shows its token use; at 90% (45k) a second line says it is time to
+   write the note.
+3. When the note is written (or, as a safety net, when the budget is used up and the harness asks for it), the answer continues in a
+   **fresh context**: the same request plus the note, placed as the model's own earlier reasoning and ending with "Picking up from my note
+   and continuing with the next step it names", so it continues instead of starting over. For the first 1,000 tokens it cannot close its
+   thinking.
+4. Each piece extends the previous token list exactly, so the engine's cache is reused - only the new lines are read.
+
+Requests with tools, with thinking switched off, or asking for several choices are passed through unchanged.
+
+**Measured on 14 hard LiveCodeBench problems** (Bonsai thinking, temperature 0.6, one try each; among the hardest in the set, none solved
+with a 4k-token cap):
+
+| Setup | Solved | Tokens | Time |
+|---|---|---|---|
+| Uncut thinking, 128k engine | 11 / 14 | 749k | 3.5 h (before the 8-bit cache switch) |
+| `harness` mode with the long-answer handover, 64k engine | **11 / 14** | 568k | **71 min** |
+
+Two problems that no single run had solved were solved on extra tries - both needed 105-134k tokens of reasoning, beyond what the 64k
+engine holds in one pass: with the handover 2 of 4 tries, uncut at 128k 1 of 4. Answers run at 120-150 tok/s with the handover against
+~80-100 tok/s uncut at 100k+ tokens, because every fresh context starts shallow again.
+
+Options: `--think-budget` (tokens per context, 50,000; 0 = off), `--budget-warn` (0.8,0.9), `--handover-tokens` (longest note, 4,000),
+`--max-handovers` (6), `--resume-think` (1,000), `--note-check` (1,000).
+
+### Loop guard (thinking off)
+
+Long answers with thinking **off** can run away in a loop: in our runs the later part copied earlier text word for word (50-100% of it,
+the same lines 50-60 times) until the token limit. Long **thinking** never did (0% copied text, even in answers that failed). Every
+thinking-off chat request therefore gets llama.cpp's DRY sampler with a high threshold: a token is penalised only if it would extend a
+word-for-word copy that is already 64 tokens long, also across line breaks. Normal text is untouched (with greedy decoding the output is
+identical with and without it); a loop is broken at its first repeat. Measured: continuing a looping answer from just before its loop,
+without the guard it kept going for 6,000+ tokens, with it the answer ended after 96 and 781 tokens (two seeds); on 5 problems 3 solved and
+0 loops with it, 2 solved and 1 loop (110k tokens) without. DRY runs on the CPU instead of the on-card sampler (~3% slower; same output
+distribution, checked). Apps that send their own `dry_*` settings keep them; `--no-loop-guard` turns it off.
+
+## Long chats at full speed: context policies
+
+The `harness` and `nvidia` start modes use these policies with the settings below (`custom` takes them as options):
+
+```
+python launch\bonsai.py harness                          (= --context-policy harness)
+python launch\bonsai.py nvidia                           (= --context-policy handoff)
+python launch\bonsai.py custom --context-policy off      (plain llama-server)
 ```
 
 It starts the engine plus a small context layer in front of it, on the same port (8097). Any OpenAI-compatible app works unchanged. Arguments after `--` go to llama-server.
